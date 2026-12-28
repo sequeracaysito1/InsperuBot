@@ -23,8 +23,23 @@ class WhatsAppListenerService : NotificationListenerService() {
         val remitente = extras.getString(Notification.EXTRA_TITLE) ?: return
         val mensaje = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: return
 
-        // Ignora resúmenes de varios mensajes o vacíos
-        if (mensaje.contains("mensajes nuevos") || mensaje.isBlank()) return
+      // Ignora resúmenes de varios mensajes o vacíos
+     if (mensaje.contains("mensajes nuevos") || mensaje.isBlank()) return
+
+     val prefs = getSharedPreferences("insperu_prefs", Context.MODE_PRIVATE)
+     val nexusUrl = prefs.getString("nexus_url", "")?.trim() ?: ""
+     if (nexusUrl.isBlank()) return
+
+     // Si llega una foto, guardamos el remitente para que ImageWatcherService sepa de quién es
+     val msgLower = mensaje.lowercase()
+     if (msgLower.contains("foto") || msgLower.contains("📷") || msgLower.contains("imagen")) {
+         prefs.edit()
+             .putString("ultimo_sender_foto", remitente)
+             .putLong("ultimo_sender_foto_ts", System.currentTimeMillis())
+             .apply()
+         // NO la enviamos como texto plano para evitar que Nexus la confunda con un pago
+         return
+     }
 
         val prefs = getSharedPreferences("insperu_prefs", Context.MODE_PRIVATE)
         val nexusUrl = prefs.getString("nexus_url", "")?.trim() ?: ""
