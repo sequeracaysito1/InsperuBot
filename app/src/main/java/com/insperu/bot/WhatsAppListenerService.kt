@@ -27,7 +27,7 @@ class WhatsAppListenerService : NotificationListenerService() {
         if (mensaje.contains("mensajes nuevos") || mensaje.isBlank()) return
 
         val prefs = getSharedPreferences("insperu_prefs", Context.MODE_PRIVATE)
-        val nexusUrl = prefs.getString("nexus_url", "") ?: ""
+        val nexusUrl = prefs.getString("nexus_url", "")?.trim() ?: ""
         if (nexusUrl.isBlank()) return
 
         val accionResponder = buscarAccionResponder(sbn.notification) ?: return
@@ -67,16 +67,19 @@ class WhatsAppListenerService : NotificationListenerService() {
     private fun enviarANexus(urlStr: String, remitente: String, mensaje: String): String? {
         val url = URL(urlStr)
         val conn = url.openConnection() as HttpURLConnection
+        conn.instanceFollowRedirects = false
         conn.requestMethod = "POST"
         conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
         conn.doOutput = true
-        conn.connectTimeout = 15000
-        conn.readTimeout = 20000
+        conn.connectTimeout = 20000
+        conn.readTimeout = 30000
 
+        // Campos exactos que espera Código.gs (NEXUS_WA_parseWhatsAuto_)
         val json = JSONObject().apply {
-            put("tipo", "texto")
-            put("remitente", remitente)
-            put("mensaje", mensaje)
+            put("app", "InsperuBot")
+            put("sender", remitente)
+            put("message", mensaje)
+            put("group_name", "")
         }
 
         OutputStreamWriter(conn.outputStream, "UTF-8").use { writer ->
@@ -84,11 +87,38 @@ class WhatsAppListenerService : NotificationListenerService() {
             writer.flush()
         }
 
-        if (conn.responseCode == HttpURLConnection.HTTP_OK || conn.responseCode == HttpURLConnection.HTTP_MOVED_TEMP) {
-            val respuestaRaw = conn.inputStream.bufferedReader().use { it.readText() }
-            val respJson = JSONObject(respuestaRaw)
-            return respJson.optString("respuesta", "")
+        var responseCode = conn.responseCode
+        var respuestaRaw = ""
+
+        if (responseCode == HttpURLConnection.HTTP_MOVED_TEMP ||
+            responseCode == HttpURLConnection.HTTP_MOVED_PERM ||
+            responseCode == 303
+        ) {
+            val redirectUrl = conn.getHeaderField("Location")
+            conn.disconnect()
+            if (!redirectUrl.isNullOrBlank()) {
+                val getConn = URL(redirectUrl).openConnection() as HttpURLConnection
+                getConn.requestMethod = "GET"
+                getConn.connectTimeout = 20000
+                getConn.readTimeout = 30000
+                if (getConn.responseCode == HttpURLConnection.HTTP_OK) {
+                    respuestaRaw = getConn.inputStream.bufferedReader().use { it.readText() }
+                }
+                getConn.disconnect()
+            }
+        } else if (responseCode == HttpURLConnection.HTTP_OK) {
+            respuestaRaw = conn.inputStream.bufferedReader().use { it.readText() }
+            conn.disconnect()
+        } else {
+            conn.disconnect()
+            return null
         }
-        return null
+
+        if (respuestaRaw.isBlank()) return null
+
+        val respJson = JSONObject(respuestaRaw)
+        // Lee "reply" (o "respuesta" por compatibilidad)
+        val reply = respJson.optString("reply", "")
+        return if (reply.isNotBlank()) reply else respJson.optString("respuesta", "")
     }
 }
