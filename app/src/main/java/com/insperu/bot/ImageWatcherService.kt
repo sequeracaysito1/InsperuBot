@@ -60,7 +60,7 @@ class ImageWatcherService : Service() {
                 if (!path.endsWith(".jpg", true) && !path.endsWith(".jpeg", true) && !path.endsWith(".png", true)) return
                 val archivo = File(waImagesDir, path)
                 Thread {
-                    Thread.sleep(1500) // Espera a que WhatsApp termine de guardar la foto
+                    Thread.sleep(1500)
                     if (archivo.exists() && archivo.length() > 0) {
                         enviarImagenANexus(archivo)
                     }
@@ -70,61 +70,68 @@ class ImageWatcherService : Service() {
         fileObserver?.startWatching()
     }
 
-   private fun enviarImagenANexus(archivo: File) {
-     val prefs = getSharedPreferences("insperu_prefs", Context.MODE_PRIVATE)
-     val nexusUrl = prefs.getString("nexus_url", "")?.trim() ?: ""
-     if (nexusUrl.isBlank()) return
+    private fun enviarImagenANexus(archivo: File) {
+        val prefs = getSharedPreferences("insperu_prefs", Context.MODE_PRIVATE)
+        val nexusUrl = prefs.getString("nexus_url", "")?.trim() ?: ""
+        if (nexusUrl.isBlank()) return
 
-     val sender = prefs.getString("ultimo_sender_foto", "") ?: ""
-     val ts = prefs.getLong("ultimo_sender_foto_ts", 0L)
-     // Solo asociamos la foto si llegó notificación en los últimos 30 segundos
-     if (sender.isBlank() || (System.currentTimeMillis() - ts) > 30000L) return
+        val sender = prefs.getString("ultimo_sender_foto", "") ?: ""
+        val ts = prefs.getLong("ultimo_sender_foto_ts", 0L)
+        if (sender.isBlank() || (System.currentTimeMillis() - ts) > 30000L) return
 
-     try {
-         val bytes = archivo.readBytes()
-         val base64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
-         val mimeType = if (archivo.name.endsWith(".png", true)) "image/png" else "image/jpeg"
+        try {
+            val bytes = archivo.readBytes()
+            val base64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+            val mimeType = if (archivo.name.endsWith(".png", true)) "image/png" else "image/jpeg"
 
-         val url = URL(nexusUrl)
-         val conn = url.openConnection() as HttpURLConnection
-         conn.instanceFollowRedirects = false
-         conn.requestMethod = "POST"
-         conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-         conn.doOutput = true
-         conn.connectTimeout = 20000
-         conn.readTimeout = 35000
+            val url = URL(nexusUrl)
+            val conn = url.openConnection() as HttpURLConnection
+            conn.instanceFollowRedirects = false
+            conn.requestMethod = "POST"
+            conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+            conn.doOutput = true
+            conn.connectTimeout = 20000
+            conn.readTimeout = 35000
 
-         val json = JSONObject().apply {
-             put("app", "InsperuBot")
-             put("tipo", "imagen")
-             put("sender", sender)
-             put("mimeType", mimeType)
-             put("base64", base64)
-         }
+            val json = JSONObject().apply {
+                put("app", "InsperuBot")
+                put("tipo", "imagen")
+                put("sender", sender)
+                put("mimeType", mimeType)
+                put("base64", base64)
+            }
 
-         OutputStreamWriter(conn.outputStream, "UTF-8").use { writer ->
-             writer.write(json.toString())
-             writer.flush()
-         }
+            OutputStreamWriter(conn.outputStream, "UTF-8").use { writer ->
+                writer.write(json.toString())
+                writer.flush()
+            }
 
-         val code = conn.responseCode
-         if (code == HttpURLConnection.HTTP_MOVED_TEMP || code == HttpURLConnection.HTTP_MOVED_PERM || code == 303) {
-             val redirectUrl = conn.getHeaderField("Location")
-             conn.disconnect()
-             if (!redirectUrl.isNullOrBlank()) {
-                 val getConn = URL(redirectUrl).openConnection() as HttpURLConnection
-                 getConn.requestMethod = "GET"
-                 getConn.connectTimeout = 20000
-                 getConn.readTimeout = 35000
-                 if (getConn.responseCode == HttpURLConnection.HTTP_OK) {
-                     getConn.inputStream.bufferedReader().use { it.readText() }
-                 }
-                 getConn.disconnect()
-             }
-         } else {
-             conn.disconnect()
-         }
-     } catch (e: Exception) {
-         e.printStackTrace()
-     }
- }
+            val code = conn.responseCode
+            if (code == HttpURLConnection.HTTP_MOVED_TEMP || code == HttpURLConnection.HTTP_MOVED_PERM || code == 303) {
+                val redirectUrl = conn.getHeaderField("Location")
+                conn.disconnect()
+                if (!redirectUrl.isNullOrBlank()) {
+                    val getConn = URL(redirectUrl).openConnection() as HttpURLConnection
+                    getConn.requestMethod = "GET"
+                    getConn.connectTimeout = 20000
+                    getConn.readTimeout = 35000
+                    if (getConn.responseCode == HttpURLConnection.HTTP_OK) {
+                        getConn.inputStream.bufferedReader().use { it.readText() }
+                    }
+                    getConn.disconnect()
+                }
+            } else {
+                conn.disconnect()
+            }
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+    }
+
+    override fun onDestroy() {
+        fileObserver?.stopWatching()
+        super.onDestroy()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+}
