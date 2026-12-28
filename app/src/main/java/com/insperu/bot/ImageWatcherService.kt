@@ -1,0 +1,112 @@
+package com.insperu.bot
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.Environment
+import android.os.FileObserver
+import android.os.IBinder
+import android.util.Base64
+import org.json.JSONObject
+import java.io.File
+import java.io.OutputStreamWriter
+import java.net.HttpURLConnection
+import java.net.URL
+
+class ImageWatcherService : Service() {
+
+    private var fileObserver: FileObserver? = null
+    private val CHANNEL_ID = "insperu_bot_channel"
+
+    override fun onCreate() {
+        super.onCreate()
+        crearCanalNotificacion()
+        val notification = Notification.Builder(this, CHANNEL_ID)
+            .setContentTitle("InsperuBot Activo")
+            .setContentText("Vigilando imágenes de WhatsApp Business 24/7")
+            .setSmallIcon(android.R.drawable.ic_menu_camera)
+            .build()
+        startForeground(1, notification)
+        iniciarVigilancia()
+    }
+
+    private fun crearCanalNotificacion() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "Servicio InsperuBot",
+                NotificationManager.IMPORTANCE_LOW
+            )
+            val manager = getSystemService(NotificationManager::class.java)
+            manager.createNotificationChannel(channel)
+        }
+    }
+
+    private fun iniciarVigilancia() {
+        val baseDir = Environment.getExternalStorageDirectory()
+        val waImagesDir = File(
+            baseDir,
+            "Android/media/com.whatsapp.w4b/WhatsApp Business/Media/WhatsApp Business Images"
+        )
+        if (!waImagesDir.exists()) return
+
+        fileObserver = object : FileObserver(waImagesDir.absolutePath, CREATE or MOVED_TO) {
+            override fun onEvent(event: Int, path: String?) {
+                if (path == null) return
+                if (!path.endsWith(".jpg", true) && !path.endsWith(".jpeg", true) && !path.endsWith(".png", true)) return
+                val archivo = File(waImagesDir, path)
+                Thread {
+                    Thread.sleep(1500) // Espera a que WhatsApp termine de guardar la foto
+                    if (archivo.exists() && archivo.length() > 0) {
+                        enviarImagenANexus(archivo)
+                    }
+                }.start()
+            }
+        }
+        fileObserver?.startWatching()
+    }
+
+    private fun enviarImagenANexus(archivo: File) {
+        val prefs = getSharedPreferences("insperu_prefs", Context.MODE_PRIVATE)
+        val nexusUrl = prefs.getString("nexus_url", "") ?: ""
+        if (nexusUrl.isBlank()) return
+
+        try {
+            val bytes = archivo.readBytes()
+            val base64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+
+            val url = URL(nexusUrl)
+            val conn = url.openConnection() as HttpURLConnection
+            conn.requestMethod = "POST"
+            conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+            conn.doOutput = true
+            conn.connectTimeout = 20000
+            conn.readTimeout = 30000
+
+            val json = JSONObject().apply {
+                put("tipo", "imagen")
+                put("archivo", archivo.name)
+                put("base64", base64)
+            }
+
+            OutputStreamWriter(conn.outputStream, "UTF-8").use { writer ->
+                writer.write(json.toString())
+                writer.flush()
+            }
+            conn.inputStream.close()
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+    }
+
+    override fun onDestroy() {
+        fileObserver?.stopWatching()
+        super.onDestroy()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+}
