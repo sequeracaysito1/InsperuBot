@@ -16,34 +16,27 @@ class WhatsAppListenerService : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         if (sbn == null) return
-        // Escucha solo WhatsApp Business (com.whatsapp.w4b)
         if (sbn.packageName != "com.whatsapp.w4b") return
 
         val extras = sbn.notification.extras
         val remitente = extras.getString(Notification.EXTRA_TITLE) ?: return
         val mensaje = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: return
 
-      // Ignora resúmenes de varios mensajes o vacíos
-     if (mensaje.contains("mensajes nuevos") || mensaje.isBlank()) return
-
-     val prefs = getSharedPreferences("insperu_prefs", Context.MODE_PRIVATE)
-     val nexusUrl = prefs.getString("nexus_url", "")?.trim() ?: ""
-     if (nexusUrl.isBlank()) return
-
-     // Si llega una foto, guardamos el remitente para que ImageWatcherService sepa de quién es
-     val msgLower = mensaje.lowercase()
-     if (msgLower.contains("foto") || msgLower.contains("📷") || msgLower.contains("imagen")) {
-         prefs.edit()
-             .putString("ultimo_sender_foto", remitente)
-             .putLong("ultimo_sender_foto_ts", System.currentTimeMillis())
-             .apply()
-         // NO la enviamos como texto plano para evitar que Nexus la confunda con un pago
-         return
-     }
+        if (mensaje.contains("mensajes nuevos") || mensaje.isBlank()) return
 
         val prefs = getSharedPreferences("insperu_prefs", Context.MODE_PRIVATE)
         val nexusUrl = prefs.getString("nexus_url", "")?.trim() ?: ""
         if (nexusUrl.isBlank()) return
+
+        // Si llega una foto, guardamos el remitente para ImageWatcherService
+        val msgLower = mensaje.lowercase()
+        if (msgLower.contains("foto") || msgLower.contains("📷") || msgLower.contains("imagen")) {
+            prefs.edit()
+                .putString("ultimo_sender_foto", remitente)
+                .putLong("ultimo_sender_foto_ts", System.currentTimeMillis())
+                .apply()
+            return
+        }
 
         val accionResponder = buscarAccionResponder(sbn.notification) ?: return
 
@@ -89,7 +82,6 @@ class WhatsAppListenerService : NotificationListenerService() {
         conn.connectTimeout = 20000
         conn.readTimeout = 30000
 
-        // Campos exactos que espera Código.gs (NEXUS_WA_parseWhatsAuto_)
         val json = JSONObject().apply {
             put("app", "InsperuBot")
             put("sender", remitente)
@@ -102,7 +94,7 @@ class WhatsAppListenerService : NotificationListenerService() {
             writer.flush()
         }
 
-        var responseCode = conn.responseCode
+        val responseCode = conn.responseCode
         var respuestaRaw = ""
 
         if (responseCode == HttpURLConnection.HTTP_MOVED_TEMP ||
@@ -132,7 +124,6 @@ class WhatsAppListenerService : NotificationListenerService() {
         if (respuestaRaw.isBlank()) return null
 
         val respJson = JSONObject(respuestaRaw)
-        // Lee "reply" (o "respuesta" por compatibilidad)
         val reply = respJson.optString("reply", "")
         return if (reply.isNotBlank()) reply else respJson.optString("respuesta", "")
     }
