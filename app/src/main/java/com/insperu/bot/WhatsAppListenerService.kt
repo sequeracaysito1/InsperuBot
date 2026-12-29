@@ -52,6 +52,12 @@ class WhatsAppListenerService : NotificationListenerService() {
             if (textoLimpio == lastBotText && (ahora - lastBotSentAt) < 10_000L) {
                 return
             }
+            // Envía tu respuesta saliente a NEXUS_APRENDIZAJE (estilo y tono)
+            if (textoLimpio.length >= 15) {
+                Thread {
+                    enviarAprendizajeOutbound(nexusUrl, textoLimpio)
+                }.start()
+            }
             val soloDigitos = remitente.replace(Regex("\\D"), "")
             if (soloDigitos.length >= 9) {
                 Thread {
@@ -104,6 +110,43 @@ class WhatsAppListenerService : NotificationListenerService() {
         }
         RemoteInput.addResultsToIntent(action.remoteInputs, intent, bundle)
         action.actionIntent.send(this, 0, intent)
+    }
+
+    private fun enviarAprendizajeOutbound(urlStr: String, replyText: String) {
+        try {
+            val url = URL(urlStr)
+            val conn = url.openConnection() as HttpURLConnection
+            conn.instanceFollowRedirects = false
+            conn.requestMethod = "POST"
+            conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+            conn.doOutput = true
+            conn.connectTimeout = 10000
+            conn.readTimeout = 10000
+
+            val json = JSONObject().apply {
+                put("action", "learn_outbound")
+                put("topic", "GENERAL")
+                put("question", "")
+                put("reply_text", replyText)
+            }
+
+            OutputStreamWriter(conn.outputStream, "UTF-8").use { writer ->
+                writer.write(json.toString())
+                writer.flush()
+            }
+
+            val code = conn.responseCode
+            conn.disconnect()
+
+            if (code == HttpURLConnection.HTTP_MOVED_TEMP ||
+                code == HttpURLConnection.HTTP_MOVED_PERM ||
+                code == 303
+            ) {
+                // Google Apps Script responde con 302 después de ejecutar doPost
+            }
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
     }
 
     private fun enviarPausaHumano(urlStr: String, phoneDigits: String) {
