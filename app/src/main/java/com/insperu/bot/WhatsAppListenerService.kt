@@ -14,6 +14,16 @@ import java.net.URL
 
 class WhatsAppListenerService : NotificationListenerService() {
 
+    companion object {
+        @Volatile private var lastBotText: String = ""
+        @Volatile private var lastBotSentAt: Long = 0L
+
+        fun registrarEnvioDelBot(texto: String) {
+            lastBotText = texto.trim()
+            lastBotSentAt = System.currentTimeMillis()
+        }
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         if (sbn == null) return
         if (sbn.packageName != "com.whatsapp.w4b") return
@@ -27,6 +37,29 @@ class WhatsAppListenerService : NotificationListenerService() {
         val prefs = getSharedPreferences("insperu_prefs", Context.MODE_PRIVATE)
         val nexusUrl = prefs.getString("nexus_url", "")?.trim() ?: ""
         if (nexusUrl.isBlank()) return
+
+        // Detecta si la notificación corresponde a un mensaje enviado manualmente por ti ("Tú:" / "You:")
+        val msgTrim = mensaje.trim()
+        val esSalienteManual = msgTrim.startsWith("Tú:") || msgTrim.startsWith("Tu:") || msgTrim.startsWith("You:")
+        if (esSalienteManual) {
+            val textoLimpio = msgTrim
+                .removePrefix("Tú:")
+                .removePrefix("Tu:")
+                .removePrefix("You:")
+                .trim()
+            val ahora = System.currentTimeMillis()
+            // Si coincide con lo que envió el bot hace menos de 10 s, lo ignora
+            if (textoLimpio == lastBotText && (ahora - lastBotSentAt) < 10_000L) {
+                return
+            }
+            val soloDigitos = remitente.replace(Regex("\\D"), "")
+            if (soloDigitos.length >= 9) {
+                Thread {
+                    enviarPausaHumano(nexusUrl, soloDigitos)
+                }.start()
+            }
+            return
+        }
 
         // Si llega una foto, guardamos el remitente para ImageWatcherService
         val msgLower = mensaje.lowercase()
@@ -44,6 +77,7 @@ class WhatsAppListenerService : NotificationListenerService() {
             try {
                 val respuesta = enviarANexus(nexusUrl, remitente, mensaje)
                 if (!respuesta.isNullOrBlank()) {
+                    registrarEnvioDelBot(respuesta)
                     responderNotificacion(accionResponder, respuesta)
                 }
             } catch (e: Exception) {
@@ -70,6 +104,41 @@ class WhatsAppListenerService : NotificationListenerService() {
         }
         RemoteInput.addResultsToIntent(action.remoteInputs, intent, bundle)
         action.actionIntent.send(this, 0, intent)
+    }
+
+    private fun enviarPausaHumano(urlStr: String, phoneDigits: String) {
+        try {
+            val url = URL(urlStr)
+            val conn = url.openConnection() as HttpURLConnection
+            conn.instanceFollowRedirects = false
+            conn.requestMethod = "POST"
+            conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+            conn.doOutput = true
+            conn.connectTimeout = 10000
+            conn.readTimeout = 10000
+
+            val json = JSONObject().apply {
+                put("action", "human_reply")
+                put("phone", phoneDigits)
+            }
+
+            OutputStreamWriter(conn.outputStream, "UTF-8").use { writer ->
+                writer.write(json.toString())
+                writer.flush()
+            }
+
+            val code = conn.responseCode
+            conn.disconnect()
+
+            if (code == HttpURLConnection.HTTP_MOVED_TEMP ||
+                code == HttpURLConnection.HTTP_MOVED_PERM ||
+                code == 303
+            ) {
+                // Google Apps Script responde con 302 después de ejecutar doPost
+            }
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
     }
 
     private fun enviarANexus(urlStr: String, remitente: String, mensaje: String): String? {
