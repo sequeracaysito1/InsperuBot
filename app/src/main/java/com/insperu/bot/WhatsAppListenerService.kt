@@ -38,10 +38,13 @@ class WhatsAppListenerService : NotificationListenerService() {
         val nexusUrl = prefs.getString("nexus_url", "")?.trim() ?: ""
         if (nexusUrl.isBlank()) return
 
-        // Detecta si la notificación corresponde a un mensaje enviado manualmente por ti ("Tú:" / "You:")
         val msgTrim = mensaje.trim()
+
+        // Detecta mensajes salientes manuales ("Tú:" / "You:") O respuestas de la IA de WhatsApp Business que terminan en "IA"
         val esSalienteManual = msgTrim.startsWith("Tú:") || msgTrim.startsWith("Tu:") || msgTrim.startsWith("You:")
-        if (esSalienteManual) {
+        val terminaEnIA = Regex("""(?i)(?:•|\-|·|\|)?\s*\bIA\b\s*$""").containsMatchIn(msgTrim)
+
+        if (esSalienteManual || terminaEnIA) {
             val textoLimpio = msgTrim
                 .removePrefix("Tú:")
                 .removePrefix("Tu:")
@@ -52,17 +55,19 @@ class WhatsAppListenerService : NotificationListenerService() {
             if (textoLimpio == lastBotText && (ahora - lastBotSentAt) < 10_000L) {
                 return
             }
-            // Envía tu respuesta saliente a NEXUS_APRENDIZAJE (estilo y tono)
+            // Envía la respuesta saliente a NEXUS_APRENDIZAJE (estilo y tono)
             if (textoLimpio.length >= 15) {
                 Thread {
-                    enviarAprendizajeOutbound(nexusUrl, textoLimpio)
+                    enviarAprendizajeOutbound(nexusUrl, textoLimpio, remitente)
                 }.start()
             }
-            val soloDigitos = remitente.replace(Regex("\\D"), "")
-            if (soloDigitos.length >= 9) {
-                Thread {
-                    enviarPausaHumano(nexusUrl, soloDigitos)
-                }.start()
+            if (esSalienteManual) {
+                val soloDigitos = remitente.replace(Regex("\\D"), "")
+                if (soloDigitos.length >= 9) {
+                    Thread {
+                        enviarPausaHumano(nexusUrl, soloDigitos)
+                    }.start()
+                }
             }
             return
         }
@@ -112,7 +117,7 @@ class WhatsAppListenerService : NotificationListenerService() {
         action.actionIntent.send(this, 0, intent)
     }
 
-    private fun enviarAprendizajeOutbound(urlStr: String, replyText: String) {
+    private fun enviarAprendizajeOutbound(urlStr: String, replyText: String, questionRef: String) {
         try {
             val url = URL(urlStr)
             val conn = url.openConnection() as HttpURLConnection
@@ -126,7 +131,7 @@ class WhatsAppListenerService : NotificationListenerService() {
             val json = JSONObject().apply {
                 put("action", "learn_outbound")
                 put("topic", "GENERAL")
-                put("question", "")
+                put("question", questionRef)
                 put("reply_text", replyText)
             }
 
