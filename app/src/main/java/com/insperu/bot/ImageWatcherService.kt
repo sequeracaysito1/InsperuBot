@@ -107,6 +107,8 @@ class ImageWatcherService : Service() {
             }
 
             val code = conn.responseCode
+            var respuestaRaw = ""
+
             if (code == HttpURLConnection.HTTP_MOVED_TEMP || code == HttpURLConnection.HTTP_MOVED_PERM || code == 303) {
                 val redirectUrl = conn.getHeaderField("Location")
                 conn.disconnect()
@@ -116,12 +118,25 @@ class ImageWatcherService : Service() {
                     getConn.connectTimeout = 20000
                     getConn.readTimeout = 35000
                     if (getConn.responseCode == HttpURLConnection.HTTP_OK) {
-                        getConn.inputStream.bufferedReader().use { it.readText() }
+                        respuestaRaw = getConn.inputStream.bufferedReader().use { it.readText() }
                     }
                     getConn.disconnect()
                 }
+            } else if (code == HttpURLConnection.HTTP_OK) {
+                respuestaRaw = conn.inputStream.bufferedReader().use { it.readText() }
+                conn.disconnect()
             } else {
                 conn.disconnect()
+                return
+            }
+
+            if (respuestaRaw.isNotBlank()) {
+                val respJson = JSONObject(respuestaRaw)
+                val reply = respJson.optString("reply", "")
+                    .ifBlank { respJson.optString("respuesta", "") }
+                if (reply.isNotBlank()) {
+                    WhatsAppListenerService.responderAUltimoSenderFoto(this, sender, reply)
+                }
             }
         } catch (e: Exception) {
             e.printStackTrace()
