@@ -18,9 +18,41 @@ class WhatsAppListenerService : NotificationListenerService() {
         @Volatile private var lastBotText: String = ""
         @Volatile private var lastBotSentAt: Long = 0L
 
+        @Volatile private var lastFotoAction: Notification.Action? = null
+        @Volatile private var lastFotoSender: String = ""
+        @Volatile private var lastFotoAt: Long = 0L
+
         fun registrarEnvioDelBot(texto: String) {
             lastBotText = texto.trim()
             lastBotSentAt = System.currentTimeMillis()
+        }
+
+        fun responderAUltimoSenderFoto(context: Context, sender: String, textoRespuesta: String): Boolean {
+            if (textoRespuesta.isBlank()) return false
+            val action = lastFotoAction ?: return false
+            val ahora = System.currentTimeMillis()
+            if ((ahora - lastFotoAt) > 120_000L) return false
+
+            val s1 = sender.replace(Regex("\\D"), "")
+            val s2 = lastFotoSender.replace(Regex("\\D"), "")
+            if (s1.isNotEmpty() && s2.isNotEmpty() && s1 != s2 && !s1.endsWith(s2) && !s2.endsWith(s1)) {
+                return false
+            }
+
+            return try {
+                registrarEnvioDelBot(textoRespuesta)
+                val intent = Intent()
+                val bundle = Bundle()
+                for (remoteInput in action.remoteInputs) {
+                    bundle.putCharSequence(remoteInput.resultKey, textoRespuesta)
+                }
+                RemoteInput.addResultsToIntent(action.remoteInputs, intent, bundle)
+                action.actionIntent.send(context, 0, intent)
+                true
+            } catch (e: Exception) {
+                e.printStackTrace()
+                false
+            }
         }
     }
 
@@ -82,17 +114,25 @@ class WhatsAppListenerService : NotificationListenerService() {
             return
         }
 
-        // Si llega una foto, guardamos el remitente para ImageWatcherService
+        val accionResponder = buscarAccionResponder(sbn.notification)
+
+        // Si llega una foto, guardamos el remitente Y la acción para poder responder cuando Gemini devuelva el texto
         val msgLower = mensaje.lowercase()
         if (msgLower.contains("foto") || msgLower.contains("📷") || msgLower.contains("imagen")) {
             prefs.edit()
                 .putString("ultimo_sender_foto", remitente)
                 .putLong("ultimo_sender_foto_ts", System.currentTimeMillis())
                 .apply()
+
+            if (accionResponder != null) {
+                lastFotoAction = accionResponder
+                lastFotoSender = remitente
+                lastFotoAt = System.currentTimeMillis()
+            }
             return
         }
 
-        val accionResponder = buscarAccionResponder(sbn.notification) ?: return
+        if (accionResponder == null) return
 
         Thread {
             try {
