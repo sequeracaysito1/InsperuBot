@@ -34,28 +34,38 @@ class WhatsAppListenerService : NotificationListenerService() {
 
         if (mensaje.contains("mensajes nuevos") || mensaje.isBlank()) return
 
+        // Ignora conversaciones de grupo (ej. "INSTRUCTORES APICSEG: ~ arguvildo@gmail.com")
+        val esGrupo = extras.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION, false) ||
+            remitente.contains(": ~") ||
+            (remitente.contains(":") && !remitente.startsWith("+") && !remitente.any { it.isDigit() })
+        if (esGrupo) return
+
         val prefs = getSharedPreferences("insperu_prefs", Context.MODE_PRIVATE)
         val nexusUrl = prefs.getString("nexus_url", "")?.trim() ?: ""
         if (nexusUrl.isBlank()) return
 
         val msgTrim = mensaje.trim()
 
-        // Detecta mensajes salientes manuales ("Tú:" / "You:") O respuestas de la IA de WhatsApp Business que terminan en "IA"
+        // Detecta mensajes salientes manuales ("Tú:" / "You:")
+        // o respuestas que terminan en "IA" o "AI" incluso con espacios, puntos o emojis (ej. "IA ✨")
         val esSalienteManual = msgTrim.startsWith("Tú:") || msgTrim.startsWith("Tu:") || msgTrim.startsWith("You:")
-        val terminaEnIA = Regex("""(?i)(?:•|\-|·|\|)?\s*\bIA\b\s*$""").containsMatchIn(msgTrim)
+        val patronIAFinal = Regex("""(?i)(?:•|\-|·|\|)?\s*\b(?:IA|AI)\b[\s\p{So}\p{Sk}\p{P}]*$""")
+        val terminaEnIA = patronIAFinal.containsMatchIn(msgTrim)
 
         if (esSalienteManual || terminaEnIA) {
             val textoLimpio = msgTrim
                 .removePrefix("Tú:")
                 .removePrefix("Tu:")
                 .removePrefix("You:")
+                .replace(patronIAFinal, "")
                 .trim()
+
             val ahora = System.currentTimeMillis()
             // Si coincide con lo que envió el bot hace menos de 10 s, lo ignora
             if (textoLimpio == lastBotText && (ahora - lastBotSentAt) < 10_000L) {
                 return
             }
-            // Envía la respuesta saliente a NEXUS_APRENDIZAJE (estilo y tono)
+            // Envía la respuesta saliente limpia a NEXUS_APRENDIZAJE (estilo y tono)
             if (textoLimpio.length >= 15) {
                 Thread {
                     enviarAprendizajeOutbound(nexusUrl, textoLimpio, remitente)
